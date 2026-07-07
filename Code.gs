@@ -7,10 +7,9 @@
 const PENDING_SHEET  = "submission_pending";
 const APPROVED_SHEET = "submission_approved";
 
-// Notification recipients (both will be emailed on every new submission)
+// Notification recipient(s) — emailed on every new pending submission
 const ADMIN_EMAILS = [
-  "dpesh.stha2016@gmail.com",
-  "dhosankhuwasabha@gmail.com"
+  "dpesh.stha2016@gmail.com"
 ];
 
 // Column order — matches form.html field order exactly
