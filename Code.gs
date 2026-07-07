@@ -264,10 +264,13 @@ function migrateOnce() {
 function importMasterList() {
   const ss  = SpreadsheetApp.getActiveSpreadsheet();
 
-  const src = ss.getSheetByName("Master Training List")
-           || ss.getSheetByName("MasterImport")
-           || ss.getSheetByName("Master List");
-  if (!src) throw new Error('Import the XLSX first — need a tab named "Master Training List".');
+  // Case-insensitive lookup — the XLSX import may capitalize the tab name differently
+  const wantedNames = ["master training list", "masterimport", "master list"];
+  let src = null;
+  ss.getSheets().forEach(s => {
+    if (!src && wantedNames.indexOf(s.getName().trim().toLowerCase()) !== -1) src = s;
+  });
+  if (!src) throw new Error('Import the XLSX first — need a tab named "Master Training List" (case-insensitive).');
 
   const data = src.getDataRange().getValues();
   if (data.length < 2) throw new Error("Master source tab is empty.");
