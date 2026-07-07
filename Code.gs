@@ -240,6 +240,157 @@ function migrateOnce() {
 }
 
 // ============================================================
+//  MASTER LIST SMART MERGE (importMasterList)
+// ============================================================
+// USAGE:
+//   1. In your Google Sheet: File → Import → Upload the file
+//      "Compiled Training Master List.xlsx" → Import location:
+//      "Insert new sheet(s)". A new tab "Master Training List"
+//      appears.
+//   2. In Apps Script editor, pick "importMasterList" from the
+//      function dropdown, click Run.
+//   3. Popup shows enriched/added counts.
+//   4. Delete the "Master Training List" tab after you're happy.
+//
+// Behaviour:
+//  • Dedup key = contact + normalize(training_name);
+//    fallback = normalize(name) + normalize(training_name).
+//    normalize = lowercase, strip non-alphanumeric.
+//  • Match found → non-destructively enrich (fill blank cells only).
+//  • No match  → append with status="Approved",
+//                submitted_at="Master List Import".
+//  • Batch/Session Label is concatenated into training_site
+//    ("Venue — BatchLabel") so no schema change is needed.
+//  • Test scores, remarks, source-file metadata are dropped.
+function importMasterList() {
+  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+
+  const src = ss.getSheetByName("Master Training List")
+           || ss.getSheetByName("MasterImport")
+           || ss.getSheetByName("Master List");
+  if (!src) throw new Error('Import the XLSX first — need a tab named "Master Training List".');
+
+  const data = src.getDataRange().getValues();
+  if (data.length < 2) throw new Error("Master source tab is empty.");
+
+  const srcHeaders = data[0];
+  const sIdx = {};
+  srcHeaders.forEach((h, i) => { sIdx[String(h).trim()] = i; });
+
+  const REQ = ["Training Program", "Participant Name (raw)"];
+  REQ.forEach(c => {
+    if (sIdx[c] === undefined) throw new Error('Master header missing: ' + c);
+  });
+
+  const dest = getOrCreateSheet(APPROVED_SHEET);
+  const destData = dest.getDataRange().getValues();
+  const destHeaders = destData[0];
+  const H = {};
+  destHeaders.forEach((h, i) => { H[h] = i; });
+
+  const norm = s => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const trim = s => String(s == null ? "" : s).trim();
+
+  // Build dedup indexes on existing approved rows
+  const byContact = new Map();
+  const byName    = new Map();
+  for (let r = 1; r < destData.length; r++) {
+    const tnorm  = norm(destData[r][H["training_name"]]);
+    const contact = trim(destData[r][H["contact"]]);
+    const nnorm  = norm(destData[r][H["name_english"]]);
+    if (contact && tnorm) byContact.set(contact + "|" + tnorm, r);
+    if (nnorm && tnorm)   byName.set(nnorm + "|" + tnorm, r);
+  }
+
+  let enriched = 0;
+  let added    = 0;
+  const newRows = [];
+
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    const trainingName = trim(row[sIdx["Training Program"]]);
+    const name         = trim(row[sIdx["Participant Name (raw)"]]);
+    const contact      = trim(row[sIdx["Contact Number"]]);
+    if (!trainingName || !name) continue;
+
+    const venue = trim(row[sIdx["Venue"]]);
+    const batch = trim(row[sIdx["Batch/Session Label"]]);
+    let trainingSite = venue;
+    if (venue && batch) trainingSite = venue + " — " + batch;
+    else if (!venue && batch) trainingSite = batch;
+
+    const master = {
+      training_name:    trainingName,
+      start_date:       trim(row[sIdx["Start Date (BS)"]]),
+      end_date:         trim(row[sIdx["End Date (BS)"]]),
+      training_site:    trainingSite,
+      work_local_level: trim(row[sIdx["Local Level (canonical)"]]),
+      work_office:      trim(row[sIdx["HF Name"]]),
+      designation:      trim(row[sIdx["Post/Designation"]]),
+      perm_local_level: trim(row[sIdx["Permanent Address"]]),
+      contact:          contact,
+      council_reg:      trim(row[sIdx["Council/Registration No."]]),
+      name_english:     name
+    };
+
+    // Match?
+    const tnorm = norm(trainingName);
+    let existingR = contact ? byContact.get(contact + "|" + tnorm) : undefined;
+    if (existingR === undefined) existingR = byName.get(norm(name) + "|" + tnorm);
+
+    if (existingR !== undefined) {
+      // Enrich in place (fill blank cells only) — mutate destData buffer
+      let anyChange = false;
+      for (const col in master) {
+        const val = master[col];
+        if (!val) continue;
+        const c = H[col];
+        if (c === undefined) continue;
+        const cur = destData[existingR][c];
+        if (cur === "" || cur === null || cur === undefined) {
+          destData[existingR][c] = val;
+          anyChange = true;
+        }
+      }
+      if (anyChange) enriched++;
+    } else {
+      const baseRow = {
+        submitted_at:      "Master List Import",
+        status:            "Approved",
+        role:              "Participant",
+        training_province: "Koshi",
+        training_district: "Sankhuwasabha",
+        perm_province:     "Koshi",
+        perm_district:     "Sankhuwasabha",
+        work_province:     "Koshi",
+        work_district:     "Sankhuwasabha"
+      };
+      Object.assign(baseRow, master);
+      const arr = COLUMNS.map(c => baseRow[c] !== undefined ? baseRow[c] : "");
+      newRows.push(arr);
+      added++;
+    }
+  }
+
+  // Batch write enrichment updates
+  if (enriched > 0 && destData.length > 1) {
+    dest.getRange(2, 1, destData.length - 1, COLUMNS.length).setValues(destData.slice(1));
+  }
+  // Batch append new rows
+  if (newRows.length > 0) {
+    const startRow = dest.getLastRow() + 1;
+    dest.getRange(startRow, 1, newRows.length, COLUMNS.length).setValues(newRows);
+  }
+
+  SpreadsheetApp.getUi().alert(
+    "Master List import complete.\n\n" +
+    "Enriched " + enriched + " existing rows.\n" +
+    "Added "    + added    + " new rows.\n" +
+    "Master rows read: " + (data.length - 1)
+  );
+}
+
+// ============================================================
 //  ONE-SHOT CSV IMPORT (historical bulk data, status=Approved)
 // ============================================================
 // USAGE:
