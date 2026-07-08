@@ -240,7 +240,7 @@
             <th>Municipality</th>
             <th>Health Facility</th>
             <th>Name</th>
-            <th>Post</th>
+            <th>Fiscal Year</th>
             <th>Level</th>
             <th>Qualification</th>
             <th>Contact</th>
@@ -265,6 +265,16 @@
           const json = await res.json();
           const s = v => (v == null ? "" : String(v)).trim();
 
+          // Derive Nepali fiscal year from a BS start_date like "2079/03/11".
+          // FY convention: month >= 4 (Shrawan) → "YYYY/YY+1"; month <= 3 → "YYYY-1/YY"
+          const fyFromBs = d => {
+            const m = s(d).match(/^(\d{4})[\/\-](\d{1,2})/);
+            if (!m) return "";
+            const y = parseInt(m[1], 10), mo = parseInt(m[2], 10);
+            const [a, b] = mo >= 4 ? [y, y + 1] : [y - 1, y];
+            return a + "/" + String(b).slice(-2);
+          };
+
           rawData = (json.data || []).map(r => ({
             training_name: s(r.training_name),
             name:          s(r.name_english) || s(r.name_nepali),
@@ -274,7 +284,8 @@
             level:         s(r.level),
             qualification: s(r.qualification),
             contact:       s(r.contact),
-            email:         s(r.email)
+            email:         s(r.email),
+            fiscal_year:   s(r.fiscal_year) || fyFromBs(r.start_date)
           }));
 
           // Group flat submissions by person — key = name + contact
@@ -291,7 +302,8 @@
                 qualification: r.qualification,
                 contact:       r.contact,
                 email:         r.email,
-                trainings:     []
+                trainings:     [],
+                fiscal_years:  []
               });
             }
             const p = map.get(key);
@@ -301,6 +313,9 @@
             });
             if (r.training_name && !p.trainings.includes(r.training_name)) {
               p.trainings.push(r.training_name);
+            }
+            if (r.fiscal_year && !p.fiscal_years.includes(r.fiscal_year)) {
+              p.fiscal_years.push(r.fiscal_year);
             }
           });
           people = [...map.values()];
@@ -431,7 +446,7 @@
             <td><span class="badge-mun">${esc(p.local_level)}</span></td>
             <td>${esc(p.hf_name)}</td>
             <td><b>${esc(p.name)}</b></td>
-            <td><span class="badge-post">${esc(p.designation)}</span></td>
+            <td>${p.fiscal_years.sort().map(fy => '<span class="badge-fy">'+esc(fy)+'</span>').join(" ")}</td>
             <td>${esc(p.level)}</td>
             <td>${esc(p.qualification)}</td>
             <td>${p.contact ? '<a class="contact-link" href="tel:'+esc(p.contact)+'">📞 '+esc(p.contact)+'</a>' : ''}</td>
