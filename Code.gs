@@ -467,3 +467,84 @@ function importHistoricalCsv() {
 
   SpreadsheetApp.getUi().alert("Imported " + newRows.length + " approved rows into " + APPROVED_SHEET + ".");
 }
+
+// ============================================================
+//  PRE-BUILT ROW IMPORT (importPreparedRows)
+// ============================================================
+// For rows already prepared in this sheet's own schema — e.g. the TSVs under
+// data/imports/ in the repo, built from the attendance workbooks.
+//
+// USAGE:
+//   1. File → Import → Upload the .tsv → Import location: "Insert new sheet(s)",
+//      Separator type: Tab. A new tab appears; rename it to "RowsImport".
+//   2. Apps Script editor → run "importPreparedRows".
+//   3. Popup reports added / skipped counts.
+//   4. Delete the RowsImport tab once you're happy.
+//
+// Behaviour:
+//  • The source header must match COLUMNS exactly — this is a straight append,
+//    not a field mapping, so a mismatch is a hard error rather than silent
+//    misalignment.
+//  • Dedup key = normalize(name) + normalize(training_name) + fiscal_year +
+//    ward, so re-running is safe. Ward is part of the key because two FCHVs
+//    can share a name and have no phone number, and they are different people.
+//  • Rows are appended as-is; status/submitted_at come from the file.
+function importPreparedRows() {
+  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+  const src = ss.getSheetByName("RowsImport");
+  if (!src) throw new Error('Import the .tsv first — need a tab named "RowsImport".');
+
+  const data = src.getDataRange().getValues();
+  if (data.length < 2) throw new Error("RowsImport tab is empty.");
+
+  const srcHeaders = data[0].map(h => String(h).trim());
+  const mismatch = COLUMNS.filter((c, i) => srcHeaders[i] !== c);
+  if (srcHeaders.length !== COLUMNS.length || mismatch.length > 0) {
+    throw new Error("RowsImport header does not match the sheet schema. Expected " +
+                    COLUMNS.length + " columns starting: " + COLUMNS.slice(0, 4).join(", ") +
+                    ". Mismatched: " + (mismatch.join(", ") || "column count"));
+  }
+
+  const dest = getOrCreateSheet(APPROVED_SHEET);
+  const destData = dest.getDataRange().getValues();
+  const H = {};
+  destData[0].forEach((h, i) => { H[h] = i; });
+
+  const norm = s => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const keyOf = (row, idx) => [
+    norm(row[idx["name_english"]]),
+    norm(row[idx["training_name"]]),
+    String(row[idx["fiscal_year"]] || "").trim(),
+    String(row[idx["perm_ward"]]   || "").trim()
+  ].join("|");
+
+  const seen = new Set();
+  for (let r = 1; r < destData.length; r++) {
+    if (destData[r][H["name_english"]]) seen.add(keyOf(destData[r], H));
+  }
+
+  const S = {};
+  srcHeaders.forEach((h, i) => { S[h] = i; });
+
+  const newRows = [];
+  let skipped = 0;
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    if (!String(row[S["name_english"]] || "").trim()) continue;
+    const k = keyOf(row, S);
+    if (seen.has(k)) { skipped++; continue; }
+    seen.add(k);
+    newRows.push(COLUMNS.map((c, j) => row[j] == null ? "" : row[j]));
+  }
+
+  if (newRows.length > 0) {
+    dest.getRange(dest.getLastRow() + 1, 1, newRows.length, COLUMNS.length).setValues(newRows);
+  }
+
+  SpreadsheetApp.getUi().alert(
+    "Prepared-row import complete.\n\n" +
+    "Added "   + newRows.length + " new rows to " + APPROVED_SHEET + ".\n" +
+    "Skipped " + skipped        + " already present.\n" +
+    "Source rows read: " + (data.length - 1)
+  );
+}

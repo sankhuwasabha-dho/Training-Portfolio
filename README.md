@@ -34,8 +34,27 @@ its `status` cell to `Approved` fires `onEdit`, which moves the row to
 `submission_approved` and deletes it from pending. `index.html` reads only
 `submission_approved`.
 
-Three one-off importers also live in `Code.gs`, each documented above its
-function: `migrateOnce`, `importHistoricalCsv`, `importMasterList`.
+Importers in `Code.gs`, each documented above its function:
+
+| Function | Use |
+|---|---|
+| `importPreparedRows` | Loads a TSV from `data/imports/` that is already in the sheet's own 38-column schema. Safe to re-run — dedupes on name + training + fiscal year + ward, and refuses a tab whose header doesn't match. This is the one to use for attendance imports. |
+| `importMasterList` | One-off smart merge of the compiled master list XLSX. |
+| `importHistoricalCsv` | One-off load of the historical CSV. |
+| `migrateOnce` | One-off migration from the old single `Submissions` tab. |
+
+### Getting prepared rows into the Sheet
+
+The workbook under `data/portfolio/` and the live Google Sheet are **separate** —
+rows added to the workbook do not appear on the site until they are also in the
+Sheet. To load them:
+
+1. Google Sheet → *File → Import → Upload* the `.tsv`, location
+   **Insert new sheet(s)**, separator **Tab**.
+2. Rename the new tab to exactly `RowsImport`.
+3. *Extensions → Apps Script* → run `importPreparedRows`. A popup reports
+   added/skipped counts.
+4. Delete the `RowsImport` tab.
 
 ## Imports done so far
 
