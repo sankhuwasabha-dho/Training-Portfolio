@@ -207,6 +207,10 @@
         <select id="fTraining"><option value="">All</option></select>
       </div>
       <div>
+        <label>Fiscal Year</label>
+        <select id="fFY"><option value="">All</option></select>
+      </div>
+      <div>
         <label>Designation</label>
         <select id="fPost"><option value="">All</option></select>
       </div>
@@ -265,14 +269,26 @@
           const json = await res.json();
           const s = v => (v == null ? "" : String(v)).trim();
 
-          // Derive Nepali fiscal year from a BS start_date like "2079/03/11".
+          // Derive the Nepali fiscal year from a start_date, matching the formula
+          // in the portfolio workbook's fiscal_year column.
           // FY convention: month >= 4 (Shrawan) → "YYYY/YY+1"; month <= 3 → "YYYY-1/YY"
+          const fy = a => a + "/" + String(a + 1).slice(-2);
           const fyFromBs = d => {
-            const m = s(d).match(/^(\d{4})[\/\-](\d{1,2})/);
-            if (!m) return "";
-            const y = parseInt(m[1], 10), mo = parseInt(m[2], 10);
-            const [a, b] = mo >= 4 ? [y, y + 1] : [y - 1, y];
-            return a + "/" + String(b).slice(-2);
+            const t = s(d);
+            // BS date, e.g. "2079/03/11" — imported rows
+            let m = t.match(/^(\d{4})\/(\d{1,2})/);
+            if (m) {
+              const y = +m[1], mo = +m[2];
+              return fy(mo >= 4 ? y : y - 1);
+            }
+            // AD date, e.g. "2026-06-22" — what the form's date picker submits.
+            // The Nepali year rolls over around 16 July.
+            m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (m) {
+              const y = +m[1], mo = +m[2], da = +m[3];
+              return fy((mo > 7 || (mo === 7 && da >= 16)) ? y + 57 : y + 56);
+            }
+            return "";
           };
 
           rawData = (json.data || []).map(r => ({
@@ -303,7 +319,8 @@
                 contact:       r.contact,
                 email:         r.email,
                 trainings:     [],
-                fiscal_years:  []
+                fiscal_years:  [],
+                events:        []
               });
             }
             const p = map.get(key);
@@ -316,6 +333,12 @@
             }
             if (r.fiscal_year && !p.fiscal_years.includes(r.fiscal_year)) {
               p.fiscal_years.push(r.fiscal_year);
+            }
+            // Keep which training happened in which year, so the Training and
+            // Fiscal Year filters can be combined meaningfully
+            if (r.training_name &&
+                !p.events.some(e => e.training === r.training_name && e.fy === r.fiscal_year)) {
+              p.events.push({ training: r.training_name, fy: r.fiscal_year });
             }
           });
           people = [...map.values()];
@@ -348,6 +371,7 @@
       function buildFilters() {
         populate("fMun",      unique(people.map(p => p.local_level)));
         populate("fTraining", unique(rawData.map(r => r.training_name)));
+        populate("fFY",       unique(rawData.map(r => r.fiscal_year)).reverse()); // newest first
         populate("fPost",     unique(people.map(p => p.designation)));
 
         // Cascading Health Facility on Municipality change
@@ -365,7 +389,7 @@
           renderAll();
         });
 
-        ["fFacility","fTraining","fPost","fSearch"].forEach(id =>
+        ["fFacility","fTraining","fFY","fPost","fSearch"].forEach(id =>
           document.getElementById(id).addEventListener("input", renderAll)
         );
       }
@@ -374,20 +398,36 @@
         const mun      = document.getElementById("fMun").value;
         const facility = document.getElementById("fFacility").value;
         const training = document.getElementById("fTraining").value;
+        const fy       = document.getElementById("fFY").value;
         const post     = document.getElementById("fPost").value;
         const search   = document.getElementById("fSearch").value.toLowerCase();
 
-        return people.filter(p => {
-          if (mun      && p.local_level !== mun)              return false;
-          if (facility && p.hf_name     !== facility)         return false;
-          if (training && !p.trainings.includes(training))    return false;
-          if (post     && p.designation !== post)             return false;
+        const out = [];
+        people.forEach(p => {
+          if (mun      && p.local_level !== mun)      return;
+          if (facility && p.hf_name     !== facility) return;
+          if (post     && p.designation !== post)     return;
           if (search) {
             const blob = (p.name + " " + p.hf_name).toLowerCase();
-            if (!blob.includes(search)) return false;
+            if (!blob.includes(search)) return;
           }
-          return true;
+          if (!training && !fy) { out.push(p); return; }
+
+          // Match on the training+year pair: "ENT" + "2082/83" means they sat ENT
+          // in that year, not ENT once and something unrelated that year.
+          let ev = p.events;
+          if (training) ev = ev.filter(e => e.training === training);
+          if (fy)       ev = ev.filter(e => e.fy === fy);
+          if (ev.length === 0) return;
+
+          // Show only the matching trainings/years, so the cards, bars and pills
+          // agree with what the filter says.
+          out.push(Object.assign({}, p, {
+            trainings:    unique(ev.map(e => e.training)),
+            fiscal_years: unique(ev.map(e => e.fy))
+          }));
         });
+        return out;
       }
 
       function renderAll() {
@@ -462,7 +502,7 @@
       }
 
       function resetFilters() {
-        ["fMun","fFacility","fTraining","fPost","fSearch"].forEach(id => {
+        ["fMun","fFacility","fTraining","fFY","fPost","fSearch"].forEach(id => {
           document.getElementById(id).value = "";
         });
         document.getElementById("fFacility").innerHTML = '<option value="">All</option>';
