@@ -1,0 +1,14 @@
+# Participant data — names, phone numbers, emails, citizenship and PIS numbers
+# for ~2,000 health workers. This repo is on GitHub; none of it should be pushed.
+data/
+
+# Excel lock files (created while a workbook is open)
+~$*
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# OS / editor noise
+Thumbs.db
+.DS_Store
+desktop.ini
