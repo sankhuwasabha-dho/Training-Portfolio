@@ -263,10 +263,32 @@
       let rawData = [];
       let people  = [];
 
+      // The page re-checks the Sheet every 30 seconds while it is open and
+      // visible, so newly approved records appear without a manual reload.
+      const REFRESH_MS = 30000;
+      let filtersBuilt = false;
+      let lastSignature = "";
+      let inFlight = false;
+
+      const stamp = () => new Date().toLocaleString("en-GB");
+
       async function loadData() {
+        if (inFlight) return;
+        inFlight = true;
         try {
-          const res = await fetch(APPS_SCRIPT_URL + "?action=get");
+          const res = await fetch(APPS_SCRIPT_URL + "?action=get", { cache: "no-store" });
+          if (!res.ok) throw new Error("Server returned " + res.status);
           const json = await res.json();
+          if (!Array.isArray(json.data)) throw new Error(json.error || "Unexpected reply");
+
+          // Nothing changed since the last check: just note the time.
+          const signature = JSON.stringify(json.data);
+          if (signature === lastSignature) {
+            document.getElementById("lastUpdate").textContent =
+              "Loaded " + people.length + " workers · " + rawData.length + " trainings · checked " + stamp();
+            return;
+          }
+          lastSignature = signature;
           const s = v => (v == null ? "" : String(v)).trim();
 
           // Derive the Nepali fiscal year from a start_date, matching the formula
@@ -344,48 +366,63 @@
           people = [...map.values()];
 
           document.getElementById("lastUpdate").textContent =
-            "Loaded " + people.length + " workers · " + rawData.length + " trainings · " +
-            new Date().toLocaleString("en-GB");
+            "Loaded " + people.length + " workers · " + rawData.length + " trainings · " + stamp();
           document.getElementById("loading").style.display = "none";
-          buildFilters();
+          document.getElementById("errMsg").style.display = "none";
+          if (!filtersBuilt) { buildFilters(); filtersBuilt = true; }
+          else fillFilters(); // keeps whatever the viewer has selected
           renderAll();
         } catch (e) {
           document.getElementById("loading").style.display = "none";
-          document.getElementById("errMsg").style.display = "block";
-          document.getElementById("errMsg").textContent =
-            "⚠ Could not load data from Apps Script. " + e.message;
+          if (rawData.length) {
+            // A background refresh failed: keep showing the data we have.
+            document.getElementById("lastUpdate").textContent =
+              "Loaded " + people.length + " workers · " + rawData.length +
+              " trainings · update failed " + stamp() + ", retrying";
+          } else {
+            document.getElementById("errMsg").style.display = "block";
+            document.getElementById("errMsg").textContent =
+              "⚠ Could not load data from Apps Script. " + e.message;
+          }
+        } finally {
+          inFlight = false;
         }
       }
 
       function unique(arr) { return [...new Set(arr.filter(Boolean))].sort(); }
 
+      // Rebuild a dropdown's options, keeping the current choice if it still exists.
       function populate(id, opts) {
         const sel = document.getElementById(id);
+        const keep = sel.value;
+        sel.innerHTML = '<option value="">All</option>';
         opts.forEach(o => {
           const op = document.createElement("option");
           op.value = o; op.textContent = o;
           sel.appendChild(op);
         });
+        sel.value = opts.includes(keep) ? keep : "";
       }
 
-      function buildFilters() {
+      function facilitiesFor(mun) {
+        return mun ? unique(people.filter(p => p.local_level === mun).map(p => p.hf_name)) : [];
+      }
+
+      function fillFilters() {
         populate("fMun",      unique(people.map(p => p.local_level)));
         populate("fTraining", unique(rawData.map(r => r.training_name)));
         populate("fFY",       unique(rawData.map(r => r.fiscal_year)).reverse()); // newest first
         populate("fPost",     unique(people.map(p => p.designation)));
+        populate("fFacility", facilitiesFor(document.getElementById("fMun").value));
+      }
+
+      function buildFilters() {
+        fillFilters();
 
         // Cascading Health Facility on Municipality change
         document.getElementById("fMun").addEventListener("change", function() {
-          const fac = document.getElementById("fFacility");
-          fac.innerHTML = '<option value="">All</option>';
-          if (this.value) {
-            unique(people.filter(p => p.local_level === this.value).map(p => p.hf_name))
-              .forEach(hf => {
-                const op = document.createElement("option");
-                op.value = hf; op.textContent = hf;
-                fac.appendChild(op);
-              });
-          }
+          document.getElementById("fFacility").value = "";
+          populate("fFacility", facilitiesFor(this.value));
           renderAll();
         });
 
@@ -510,6 +547,10 @@
       }
 
       loadData();
+      // Re-check every 30 s, but only while the tab is visible; check at once
+      // when the viewer comes back to the tab.
+      setInterval(() => { if (!document.hidden) loadData(); }, REFRESH_MS);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) loadData(); });
     </script>
   </body>
 </html>
