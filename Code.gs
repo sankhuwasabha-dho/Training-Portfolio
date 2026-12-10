@@ -56,6 +56,14 @@ function handleRequest(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+// Only these columns leave the Sheet — the ones index.html reads. Anyone can
+// call this web app, so never add ID numbers, date of birth, caste etc.
+const PUBLIC_COLUMNS = [
+  "training_name", "name_english", "name_nepali", "work_local_level",
+  "perm_local_level", "work_office", "designation", "level", "qualification",
+  "contact", "email", "fiscal_year", "start_date"
+];
+
 // ── Return all approved rows for public portfolio ──────────
 function getData() {
   const sheet = getOrCreateSheet(APPROVED_SHEET);
@@ -65,7 +73,7 @@ function getData() {
   const headers = rows[0];
   const data = rows.slice(1).map(row => {
     const obj = {};
-    headers.forEach((h, i) => obj[h] = row[i]);
+    headers.forEach((h, i) => { if (PUBLIC_COLUMNS.includes(h)) obj[h] = row[i]; });
     return obj;
   });
   return { data };

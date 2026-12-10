@@ -418,7 +418,7 @@
 </div>
 
 <script>
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyVWRwHAnu1M5X0pyhGAkH08BBAJM1_eyAWBxilgl2o4WgsWLPNgDU4rgh5kp_ErUFtbQ/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxcgyRJoxFGkkoQ5lHtTDy4hGLU7Rni5o9YgherC5leY-djsOCA4JUWx1A-bMiNBV6v/exec";
 
 // Visual highlight for selected radio/checkbox options
 document.querySelectorAll('.opt input').forEach(inp => {
@@ -448,17 +448,21 @@ document.getElementById("mainForm").addEventListener("submit", async function(e)
   data.submitted_at = new Date().toLocaleString("en-GB");
 
   try {
-    await fetch(APPS_SCRIPT_URL + "?action=add", {
+    // text/plain keeps this a "simple" request (no CORS preflight, which Apps
+    // Script can't answer), so the reply is readable and failures are visible.
+    const res = await fetch(APPS_SCRIPT_URL + "?action=add", {
       method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify(data)
     });
+    if (!res.ok) throw new Error("Server returned " + res.status);
+    const result = await res.json();
+    if (!result.success) throw new Error(result.error || "The server did not confirm the registration.");
     document.getElementById("mainForm").style.display = "none";
     document.getElementById("successScreen").style.display = "block";
     window.scrollTo(0,0);
   } catch(err) {
-    alert("Submission failed. Please check your internet connection and try again.\n\n" + err.message);
+    alert("Your registration could not be confirmed. Please try again later or contact the Health Office.\n\n" + err.message);
     btn.textContent = "Submit Registration Form";
     btn.disabled = false;
   }
